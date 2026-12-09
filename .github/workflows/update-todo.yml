@@ -1,0 +1,207 @@
+name: Update TODO list
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: write
+
+jobs:
+  update-todo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: dev
+
+      - name: Update README TODO section
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          root = pathlib.Path(os.environ.get("GITHUB_WORKSPACE", "."))
+          os.chdir(root)
+
+          def git(*args):
+              proc = subprocess.run(
+                  ["git", *args], text=True, capture_output=True
+              )
+              if proc.returncode != 0:
+                  print(proc.stdout)
+                  print(proc.stderr)
+                  raise SystemExit(proc.returncode)
+              return proc.stdout
+
+          git("fetch", "origin", "main")
+
+          changed_files = [
+              line.strip()
+              for line in git(
+                  "diff", "--name-only", "origin/main...HEAD"
+              ).splitlines()
+              if line.strip().endswith(".py")
+          ]
+          print("Changed Python files introduced by main-to-dev:")
+          for path in changed_files:
+              print(" -", path)
+
+          # Search every checked-out Python file, while only applying changes
+          # for files modified by the main-to-dev diff.
+          all_python_files = [
+              path.as_posix()
+              for path in root.rglob("*.py")
+              if ".git" not in path.parts
+          ]
+          print(f"Scanned {len(all_python_files)} Python files.")
+
+          todo_re = re.compile(
+              r"#\s*TODO(?:\((?P<author>[^)]*)\))?(?::)?\s*(?P<message>.*?)\s*$"
+          )
+
+          def extract_todos(content):
+              todos = []
+              for line_number, line in enumerate(content.splitlines(), start=1):
+                  todo_index = line.find("TODO")
+                  if todo_index < 0:
+                      continue
+                  hash_index = line.rfind("#", 0, todo_index)
+                  if hash_index < 0:
+                      continue
+                  match = todo_re.search(line[hash_index:])
+                  if not match:
+                      continue
+                  author = match.group("author")
+                  message = match.group("message").strip()
+                  if author is not None:
+                      message = f"({author.strip()}) {message}".strip()
+                  if message:
+                      todos.append((line_number, message))
+              return todos
+
+          def normalize(message):
+              return re.sub(r"\s+", " ", message.strip())
+
+          readme_path = root / "README.md"
+          readme = readme_path.read_text(encoding="utf-8")
+
+          title = "### 📝 Complete TODO List"
+          title_start = readme.index(title)
+          title_end = readme.index("\n", title_start)
+          body_start = title_end + 1
+          next_heading = re.search(r"^## ", readme[body_start:], re.MULTILINE)
+          if next_heading is None:
+              raise SystemExit("Could not find the section after the TODO list.")
+          body_end = body_start + next_heading.start()
+
+          prefix = readme[:body_start]
+          body = readme[body_start:body_end]
+          suffix = readme[body_end:]
+
+          entry_re = re.compile(
+              r"^- \[ \] \*\*(?P<path>.+?):(?P<line>\d+)\*\* - (?P<message>.*)$"
+          )
+          entries = []
+          for line in body.splitlines():
+              match = entry_re.match(line)
+              if match:
+                  entries.append(
+                      {
+                          "path": match.group("path"),
+                          "line": int(match.group("line")),
+                          "message": match.group("message").strip(),
+                      }
+                  )
+
+          entries_by_path = collections.defaultdict(list)
+          for entry in entries:
+              entries_by_path[entry["path"]].append(entry)
+
+          for path in changed_files:
+              path_obj = root / path
+              if not path_obj.exists():
+                  entries_by_path[path] = []
+                  continue
+
+              dev_todos = extract_todos(
+                  path_obj.read_text(encoding="utf-8", errors="replace")
+              )
+
+              main_content = ""
+              try:
+                  main_content = git("show", f"origin/main:{path}")
+              except SystemExit:
+                  main_content = ""
+              main_messages = {
+                  normalize(message) for _, message in extract_todos(main_content)
+              }
+
+              updated = []
+              matched_messages = set()
+
+              for entry in entries_by_path.get(path, []):
+                  match = next(
+                      (
+                          (line_number, message)
+                          for line_number, message in dev_todos
+                          if normalize(message) == normalize(entry["message"])
+                      ),
+                      None,
+                  )
+                  if match is not None:
+                      entry["line"] = match[0]
+                      updated.append(entry)
+                      matched_messages.add(normalize(entry["message"]))
+
+              for line_number, message in dev_todos:
+                  normalized = normalize(message)
+                  if normalized in matched_messages:
+                      continue
+                  # Only add TODOs newly introduced by main-to-dev.
+                  if normalized not in main_messages:
+                      updated.append(
+                          {"path": path, "line": line_number, "message": message}
+                      )
+
+              updated.sort(key=lambda entry: entry["line"])
+              entries_by_path[path] = updated
+
+          all_entries = []
+          for path_entries in entries_by_path.values():
+              all_entries.extend(path_entries)
+          all_entries.sort(key=lambda entry: (entry["path"], entry["line"]))
+
+          new_body = (
+              "\n"
+              + "\n".join(
+                  f"- [ ] **{entry['path']}:{entry['line']}** - {entry['message']}"
+                  for entry in all_entries
+              )
+              + "\n\n"
+          )
+          updated_readme = prefix + new_body + suffix
+
+          if updated_readme != readme:
+              readme_path.write_text(updated_readme, encoding="utf-8")
+              print("README.md was updated.")
+          else:
+              print("README.md was already up to date.")
+
+          print(git("diff", "--", "README.md")[:20000])
+          PY
+
+      - name: Commit README update and remove temporary workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git rm -f .github/workflows/update-todo.yml
+          git commit -m "chore: update TODO list [skip ci]" || true
+          git push origin dev
