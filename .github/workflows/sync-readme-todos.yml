@@ -151,7 +151,7 @@ jobs:
           PY
 
       - name: Commit and push README
-        if: ${{ github.event.head_commit.message contains 'apply-todo-sync' }}
+        if: ${{ contains(github.event.head_commit.message, 'apply-todo-sync') }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
