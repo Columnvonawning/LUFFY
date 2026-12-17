@@ -24,7 +24,7 @@ jobs:
 
       - name: Scan Python TODOs and reconcile README
         env:
-          DRY_RUN: 'true'
+          DRY_RUN: 'false'
         run: |
           python3 - <<'PY'
           from pathlib import Path
