@@ -32,6 +32,7 @@ jobs:
           import os
           import re
           import subprocess
+          import sys
           import tokenize
 
           ROOT = Path('.')
@@ -140,11 +141,11 @@ jobs:
 
           if os.environ.get('DRY_RUN', 'true').lower() == 'true':
               print('DRY_RUN=true: README was not modified.')
-              return
+              sys.exit(0)
 
           if new_text == text:
               print('No README changes needed.')
-              return
+              sys.exit(0)
 
           README.write_text(new_text, encoding='utf-8')
           print('README.md updated.')
