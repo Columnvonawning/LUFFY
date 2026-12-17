@@ -1,13 +1,9 @@
 name: Sync README TODO list
 
 on:
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Print planned README changes without committing
-        required: true
-        type: boolean
-        default: true
+  push:
+    branches:
+      - dev
 
 permissions:
   contents: write
@@ -28,7 +24,7 @@ jobs:
 
       - name: Scan Python TODOs and reconcile README
         env:
-          DRY_RUN: ${{ inputs.dry_run }}
+          DRY_RUN: 'true'
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -114,7 +110,6 @@ jobs:
           new_lines = lines[:title_index + 1] + [''] + new_entry_lines + [''] + lines[end_index:]
           new_text = '\n'.join(new_lines) + '\n'
 
-          # Validate every changed-file entry against the actual dev source.
           source_lines_cache = {}
           for entry in changed_entries:
               path = entry['path']
@@ -156,7 +151,7 @@ jobs:
           PY
 
       - name: Commit and push README
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ github.event.head_commit.message contains 'apply-todo-sync' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -164,6 +159,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "No README changes to commit."
           else
-            git commit -m "docs: sync README TODO list with dev implementation"
+            git commit -m "docs: sync README TODO list with dev implementation [skip ci]"
             git push origin dev
           fi
